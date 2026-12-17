@@ -1,0 +1,72 @@
+name: Build DXCBOOSTER
+
+on:
+  push:
+    paths:
+      - "*.zip"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Locate and extract project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=( *.zip )
+          if [ "${#zips[@]}" -eq 0 ]; then
+            echo "No project ZIP found in repository root."
+            exit 1
+          fi
+
+          mkdir -p unpacked
+          # Use the first project ZIP in sorted order.
+          zip_file="$(printf '%s\n' "${zips[@]}" | sort | head -n 1)"
+          echo "Using: $zip_file"
+          unzip -q "$zip_file" -d unpacked
+
+          project_file="$(find unpacked -type f -name settings.gradle.kts -print -quit)"
+          if [ -z "$project_file" ]; then
+            echo "Could not find settings.gradle.kts inside the ZIP."
+            exit 1
+          fi
+
+          project_dir="$(dirname "$project_file")"
+          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
+          echo "Project directory: $project_dir"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build release APK
+        run: gradle -p "$PROJECT_DIR" :app:assembleRelease --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DXCBOOSTER-release-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+          
